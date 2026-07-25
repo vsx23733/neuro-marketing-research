@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# AI CLINIC -- front half of the pipeline (DEAP -> Valence / Arousal classifiers)
+#
+# Requires Python 3.10 - 3.14.
+#
+# IMPORTANT: install PyTorch FIRST, from its own index, then this file.
+# The CUDA build does not come from PyPI, so `pip install -r requirements.txt`
+# alone gives you a CPU-only torch and training will be very slow.
+#
+#   py -3.12 -m venv .venv
+#   .\.venv\Scripts\Activate.ps1
+#   python -m pip install --upgrade pip
+#
+#   # 1) PyTorch with CUDA -- check the right cu### tag for your driver at
+#   #    https://pytorch.org/get-started/locally/
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+#
+#   # 2) everything else
+#   pip install -r requirements.txt
+#
+#   # 3) confirm the GPU is actually visible BEFORE any long run
+#   python scripts/00_check_gpu.py
+#
+# No NVIDIA GPU? Just `pip install torch` (CPU build) and shrink the job:
+#   python scripts/01_extract_features.py --step-size 128 --overwrite
+#   python scripts/03_train_all.py --split repo --epochs 30 --patience 8
+#
+# Why PyTorch and not TensorFlow, given the reference repo is TF: TensorFlow
+# dropped native-Windows GPU support after 2.10 and its Windows wheels are
+# CPU-only. PyTorch ships CUDA wheels for Windows. See DEVIATIONS.md section 5.
+# ---------------------------------------------------------------------------
+
+# --- training --------------------------------------------------------------
+# Listed so a plain `pip install -r requirements.txt` still works, but prefer
+# installing torch from the CUDA index first (see above) -- pip will then keep
+# the already-installed CUDA build rather than replacing it.
+torch>=2.5,<3
+
+# --- core numerics ---------------------------------------------------------
+numpy>=1.26,<3
+scipy>=1.11,<2
+scikit-learn>=1.4,<2
+pandas>=2.1,<3
+
+# --- plotting / progress ---------------------------------------------------
+matplotlib>=3.8,<4
+tqdm>=4.66,<5
+
+# --- model + scaler persistence --------------------------------------------
+joblib>=1.3,<2
+
+# --- DEAP metadata spreadsheets --------------------------------------------
+# video_list.xlsx needs openpyxl; the older .xls files need xlrd.
+openpyxl>=3.1,<4
+xlrd>=2.0,<3
+
+# ---------------------------------------------------------------------------
+# FROZEN SET -- if you want a locked environment for the write-up. The
+# numpy/scipy/scikit-learn versions were exercised directly against this
+# codebase; pick the torch version from the CUDA index rather than pinning it
+# here, since the correct build depends on your driver.
+#
+# numpy==2.2.6
+# scipy==1.15.3
+# scikit-learn==1.7.2
+# pandas==2.3.3
+# matplotlib==3.10.9
+# tqdm==4.69.0
+# joblib==1.5.3
+# openpyxl==3.1.5
+# xlrd==2.0.2
+# ---------------------------------------------------------------------------

@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# ALTERNATIVE: native Windows + NVIDIA GPU, legacy TensorFlow 2.10
+#
+# Only use this file if BOTH are true:
+#   - you have an NVIDIA GPU, and
+#   - you cannot or will not use WSL2
+#
+# TensorFlow dropped native Windows GPU support after 2.10, so this pins the
+# last version that had it, plus the last numpy / protobuf that work with it.
+# Everything here is old on purpose; do not bump versions individually.
+#
+# Prerequisites you must install yourself (not pip-installable):
+#   - CUDA Toolkit 11.2
+#   - cuDNN 8.1 for CUDA 11.x
+#   - Python 3.10 exactly (TF 2.10 does not support 3.11+)
+#
+#   py -3.10 -m venv .venv-gpu
+#   .\.venv-gpu\Scripts\Activate.ps1
+#   python -m pip install --upgrade "pip<24"
+#   pip install -r requirements-win-gpu.txt
+#
+# Verify the GPU is actually visible before starting a long run:
+#   python -c "import tensorflow as tf; print(tf.config.list_physical_devices('GPU'))"
+#
+# If that prints an empty list, CUDA/cuDNN are not wired up and you are
+# training on CPU regardless of this file.
+#
+# Note: this brings Keras 2.10, which does not understand the `.keras` v3
+# format. src/models/lstm.py::model_extension() detects that and saves `.h5`
+# instead, so no code changes are needed -- your model filenames will just end
+# in .h5 rather than .keras.
+# ---------------------------------------------------------------------------
+
+tensorflow==2.10.1
+
+# TF 2.10 predates numpy 2.x and needs protobuf below 3.20.
+numpy==1.23.5
+protobuf==3.19.6
+
+scipy==1.10.1
+scikit-learn==1.3.2
+pandas==1.5.3
+matplotlib==3.7.5
+tqdm==4.66.5
+joblib==1.3.2
+
+openpyxl==3.1.5
+xlrd==2.0.2

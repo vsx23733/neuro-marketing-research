@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# CUDA training -- Linux or Windows WSL2  (RECOMMENDED GPU ROUTE)
+#
+# `tensorflow[and-cuda]` pulls the CUDA and cuDNN runtime libraries in as pip
+# wheels. You do NOT need to install the CUDA Toolkit or cuDNN by hand -- only
+# the NVIDIA display driver on the Windows host.
+#
+# Requirements:
+#   - Windows 10 build 19044+ (21H2) or Windows 11
+#   - NVIDIA driver >= 528.33 on the WINDOWS side (do not install a driver
+#     inside WSL -- WSL uses the host driver)
+#   - Python 3.10 - 3.13
+#
+# Setup, from PowerShell:
+#   wsl --install -d Ubuntu
+#   wsl
+#
+# Then inside Ubuntu:
+#   nvidia-smi                          # must list your GPU before continuing
+#   sudo apt update && sudo apt install -y python3-venv python3-pip
+#   cd "/mnt/c/Users/axelo/Documents/PGE 4/AI CLINIC"
+#   python3 -m venv .venv-cuda
+#   source .venv-cuda/bin/activate
+#   pip install --upgrade pip
+#   pip install -r requirements-cuda.txt
+#
+# Verify before starting a long run:
+#   python scripts/00_check_gpu.py
+#
+# Note: the project folder is reachable from WSL at /mnt/c/... so you do not
+# need to copy the DEAP data anywhere. Reading across the /mnt boundary is
+# slower than native ext4, but feature extraction is a one-off and the training
+# arrays are memory-mapped, so it is not the bottleneck.
+# ---------------------------------------------------------------------------
+
+# TensorFlow with bundled CUDA/cuDNN wheels.
+tensorflow[and-cuda]>=2.16,<3
+
+# --- core numerics ---------------------------------------------------------
+numpy>=1.26,<3
+scipy>=1.11,<2
+scikit-learn>=1.4,<2
+pandas>=2.1,<3
+
+# --- plotting / progress ---------------------------------------------------
+matplotlib>=3.8,<4
+tqdm>=4.66,<5
+
+# --- DEAP metadata spreadsheets --------------------------------------------
+openpyxl>=3.1,<4
+xlrd>=2.0,<3
+
+# --- model + scaler persistence --------------------------------------------
+joblib>=1.3,<2

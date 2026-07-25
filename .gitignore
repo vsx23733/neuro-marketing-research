@@ -1,0 +1,77 @@
+# =====================================================================
+#  AI CLINIC — .gitignore
+# =====================================================================
+
+# ---------------------------------------------------------------------
+#  DEAP DATASET — NEVER COMMIT
+#  Licensed under DEAP's EULA, cannot be redistributed, and is ~3 GB.
+#  Each user must request access and place the files themselves.
+# ---------------------------------------------------------------------
+deap-dataset/
+*.dat
+
+# ---------------------------------------------------------------------
+#  Generated outputs — fully regenerable from the raw data
+#  (features ~350 MB, datasets ~188 MB, models, reports, curves)
+# ---------------------------------------------------------------------
+Data/
+cache/
+artifacts/
+
+# ---------------------------------------------------------------------
+#  Python
+# ---------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+.venv-cuda/
+.venv-gpu/
+venv/
+env/
+
+# ---------------------------------------------------------------------
+#  Model / data artifacts (in case any land outside Data/)
+# ---------------------------------------------------------------------
+*.pt
+*.pth
+*.h5
+*.keras
+*.joblib
+*.npz
+*.npy
+
+# ---------------------------------------------------------------------
+#  LaTeX build artifacts (keep paper/main.tex, ignore the rest)
+# ---------------------------------------------------------------------
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.lot
+*.out
+*.synctex.gz
+*.toc
+paper/*.pdf
+
+# ---------------------------------------------------------------------
+#  Editors / IDEs / OS
+# ---------------------------------------------------------------------
+.vscode/
+.idea/
+.qodo/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
