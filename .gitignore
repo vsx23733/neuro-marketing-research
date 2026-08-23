@@ -56,6 +56,7 @@ env/
 *.aux
 *.bbl
 *.blg
+*.log
 *.fdb_latexmk
 *.fls
 *.lof
@@ -64,6 +65,20 @@ env/
 *.synctex.gz
 *.toc
 paper/*.pdf
+
+# ---------------------------------------------------------------------
+#  State-of-the-art reference documents
+#  Third-party papers/reports used for the literature review. Not ours to
+#  redistribute -- keep them local, never on a public repo.
+# ---------------------------------------------------------------------
+*.pdf
+*.docx
+2526_Research_projects_PGE4.pdf
+"First State of Art.docx"
+"Neuromarketing*.pdf"
+"Neuromarketing*.docx"
+ProjetRecherche*.pdf
+Research_Project_Introduction*.pdf
 
 # ---------------------------------------------------------------------
 #  Editors / IDEs / OS

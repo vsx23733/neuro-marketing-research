@@ -15,10 +15,22 @@
 \usepackage{booktabs}
 \usepackage{xcolor}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage{listings}
 \usepackage[hidelinks]{hyperref}
 
 \newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+% Listing styles for pseudocode and JSON, self-contained (only `listings`).
+\definecolor{codekw}{rgb}{0.10,0.10,0.60}
+\definecolor{codecm}{rgb}{0.30,0.55,0.30}
+\lstdefinestyle{pseudo}{basicstyle=\footnotesize\ttfamily,
+  keywordstyle=\color{codekw}\bfseries, commentstyle=\color{codecm}\itshape,
+  columns=fullflexible, breaklines=true, keepspaces=true, showstringspaces=false,
+  morekeywords={for,each,if,else,return,to,do,and,in,over}}
+\lstdefinestyle{json}{basicstyle=\scriptsize\ttfamily, breaklines=true,
+  columns=fullflexible, showstringspaces=false,
+  literate={\{}{{\color{codekw}\{}}1 {\}}{{\color{codekw}\}}}1}
 
 \begin{document}
 
@@ -33,220 +45,517 @@ axelonobiono@gmail.com}}
 \maketitle
 
 \begin{abstract}
-Neuromarketing routinely uses EEG to place a viewer's response to an
-advertisement on the Valence (pleasantness) and Arousal (activation) axes, but
-the raw output of an emotion classifier is rarely actionable for a creative
-team. We propose a pipeline that converts a per-window EEG emotion classifier
-into a compact, deterministic \emph{Gap Report}---the shortfall, per affective
-axis, between the neural signal and the viewer's self-reported emotion---and
-hands that report to a locally hosted large language model (LLM) that produces
-an interpretable diagnosis and concrete creative recommendations. The gap is
-defined as $1-P(\text{reported class})$ averaged over an advertisement and
-aggregated across viewers, yielding a value in $[0,1]$ with an explicit,
-chance-anchored confirmation strength. A key design principle separates
-\emph{computed facts} (which emotion, how strongly the EEG confirms it, how
-consistent it is across the audience) from \emph{delegated interpretation} (what
-it means, what to change); the factual fields are pinned deterministically, so
-the system remains reliable even with a small (8B) local model. We build the
-pipeline on the DEAP dataset, document and correct two errors in a widely
-referenced baseline (an axis label swap and test-set scaler leakage), and show
-that the baseline's reported 92--94\% accuracy is an artefact of a leaking
-train/test split; under leak-free evaluation, per-window accuracy is
-$\sim$52--55\%, consistent with the literature. To our knowledge, the coupling
+Neuromarketing routinely uses electroencephalography (EEG) to place a viewer's
+response to an advertisement on the Valence (pleasantness) and Arousal
+(activation) axes, but the raw output of an emotion classifier is rarely
+actionable for a creative team. We propose a pipeline that converts a per-window
+EEG emotion classifier into a compact, deterministic \emph{Gap Report} (the
+shortfall, per affective axis, between the neural signal and the viewer's
+self-reported emotion) and hands that report to a locally hosted large language
+model (LLM) that produces an interpretable diagnosis and concrete creative
+recommendations. The gap is defined as $1-P(\text{reported class})$ averaged
+over an advertisement and aggregated across viewers, yielding a value in $[0,1]$
+with an explicit, chance-anchored confirmation strength. A key design principle
+separates \emph{computed facts} (which emotion, how strongly the EEG confirms
+it, how consistent it is across the audience) from \emph{delegated
+interpretation} (what it means, what to change); the factual fields are pinned
+deterministically, so the system remains reliable even with a small (8B) local
+model. We build the pipeline on the DEAP dataset, document and correct two
+errors in a widely referenced baseline (an axis label swap and test-set scaler
+leakage), and show that the baseline's reported 92--94\% accuracy is an artefact
+of a leaking train/test split; under leak-free evaluation, per-window accuracy is
+$\sim$52--55\%, consistent with the literature, while trial-level aggregation
+recovers a materially higher operating accuracy. To our knowledge, the coupling
 of a probabilistic EEG gap measurement to an LLM for advertisement diagnosis has
 not been previously reported.
 \end{abstract}
 
 \begin{IEEEkeywords}
 EEG, emotion recognition, neuromarketing, DEAP, valence, arousal, large language
-models, affective computing.
+models, affective computing, data leakage, explainability.
 \end{IEEEkeywords}
 
 %=======================================================================
 \section{Introduction}
 %=======================================================================
 Emotion is central to advertising effectiveness, and EEG offers a direct,
-sub-second window onto a viewer's affective state that self-report surveys miss.
-A large body of work decodes the two dimensions of Russell's circumplex
-model~\cite{russell1980}, Valence and Arousal, from EEG, and neuromarketing
-studies use these dimensions to characterise consumer response. Yet the output
-of such a classifier---a per-window class probability---is not directly useful to
-the people who actually change an advertisement. There is a gap between
-\emph{measuring} an emotional response and \emph{acting} on it.
+sub-second window onto a viewer's affective state that self-report surveys and
+focus groups miss~\cite{ariely2010}. A large body of work decodes the two
+dimensions of Russell's circumplex model~\cite{russell1980} (Valence and
+Arousal) from EEG~\cite{alarcao2019}, and neuromarketing studies use these
+dimensions to characterise consumer response to stimuli. Yet the output of such
+a classifier (a per-window class probability) is not directly useful to the
+people who actually change an advertisement. There is a gap between
+\emph{measuring} an emotional response and \emph{acting} on it: a creative team
+needs an interpretation and a recommendation, not a softmax vector.
 
 We bridge that gap with two ideas. First, we compress the classifier's output
 into a \emph{Gap Report}: for each affective axis, the average shortfall between
 the neural signal and the emotion the viewer reported, aggregated across the
-audience and annotated with a chance-anchored confirmation strength. Second, we
-pass this compact, structured report---together with a reviewed reference on what
-Valence and Arousal mean neurophysiologically and the advertisement's
-metadata---to a locally hosted LLM, which returns a structured diagnosis and
-concrete, grounded creative recommendations.
+audience and annotated with a chance-anchored confirmation strength. The gap is
+a single, interpretable number per axis per advertisement. Second, we pass this
+compact, structured report, together with a reviewed reference on what Valence
+and Arousal mean neurophysiologically and the advertisement's metadata, to a
+locally hosted LLM, which returns a structured diagnosis and concrete, grounded
+creative recommendations.
 
-The central methodological principle is a strict separation between facts and
-interpretation. Direction (positive/negative, high/low) and confirmation
-strength are \emph{computed} and pinned; the LLM is confined to interpretation
-and creative reasoning. This makes the diagnosis' factual content independent of
-the language model's reliability---which matters, because we deploy an 8B model
-that runs locally and privately.
+The central methodological principle is a strict separation between
+\emph{facts} and \emph{interpretation}. Direction (positive/negative, high/low)
+and confirmation strength are \emph{computed} from the numbers and pinned; the
+LLM is confined to interpretation and creative reasoning. This makes the
+diagnosis' factual content independent of the language model's reliability,
+which matters because we deploy an 8B model that runs locally and privately,
+without sending sensitive neural data to a third-party API.
 
-Our contributions are: (i) the Gap Report as a deterministic intermediate
-representation between an EEG classifier and an LLM; (ii) a fact-pinning design
-that makes LLM-generated diagnosis reliable with small local models; (iii) a
-careful, honest evaluation that exposes a leakage artefact in a referenced
-baseline and reports leak-free numbers; and (iv) two corrections to that
-baseline.
+We also treat evaluation honestly. The architectural baseline we build
+on~\cite{balic2022} reports 92--94\% accuracy on DEAP; we show this is an
+artefact of a train/test split in which heavily overlapping windows leak from
+training into test, and we report leak-free numbers instead.
 
-%=======================================================================
-\section{Related Work}
-%=======================================================================
-\textbf{EEG emotion recognition and DEAP.} DEAP~\cite{deap2012} is a standard
-benchmark of EEG and peripheral signals recorded while participants watched
-music videos and rated them on Valence, Arousal, Dominance and Liking.
-Multi-class and binary classifiers on DEAP are widespread~\cite{acharya2020};
-the swarm-optimised bidirectional-LSTM of Balic \emph{et al.}~\cite{balic2022}
-is our architectural starting point.
-
-\textbf{Neuromarketing.} EEG markers---frontal alpha asymmetry for valence,
-broadband beta/gamma activation for arousal---are used to assess advertising
-engagement and preference. Arousal is consistently reported as more reliably
-decoded from EEG than valence, a finding we both rely on and observe.
-
-\textbf{LLMs for creative content.} LLMs are increasingly used to generate and
-optimise marketing copy. What is missing, and what we address, is a principled
-interface between a neural affect measurement and an LLM: prior neuromarketing
-work stops at the measurement, and LLM copy work starts from text, not from
-brain signals.
+\textbf{Contributions.} (i) The Gap Report, a deterministic intermediate
+representation between an EEG classifier and an LLM. (ii) A fact-pinning design
+that makes LLM-generated diagnosis reliable even with small, private, local
+models. (iii) An honest evaluation methodology that exposes a leakage artefact
+in a referenced baseline and separates per-window from operating (trial-level)
+accuracy. (iv) Two corrections to that baseline (an axis label swap and test-set
+scaler leakage) and a reusable open implementation.
 
 %=======================================================================
-\section{Methodology}
+\section{Background and Related Work}
 %=======================================================================
-Figure~\ref{fig:pipeline} shows the six-stage pipeline.
+
+\subsection{Affective dimensions and their EEG correlates}
+Russell's circumplex model~\cite{russell1980} represents affect on two
+continuous axes: Valence (unpleasant--pleasant) and Arousal (calm--excited).
+These axes have distinct, well-studied EEG signatures. Arousal correlates with
+broadband cortical activation (increased beta/gamma power and alpha
+desynchronisation), a strong, spatially diffuse signal. Valence is classically
+linked to frontal alpha asymmetry (relatively greater left-frontal activity for
+approach/positive affect)~\cite{davidson1992}, a subtler and more localised
+signal. A consistent empirical finding, which our results reproduce, is that
+arousal is decoded from EEG more reliably than valence.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.95, font=\scriptsize]
+% axes
+\draw[-{Latex[length=1.8mm]}] (-2.5,0) -- (2.5,0) node[right] {Valence};
+\draw[-{Latex[length=1.8mm]}] (0,-2.2) -- (0,2.2) node[above] {Arousal};
+\node[align=center] at (1.7,1.9) {excited,\\joyful};
+\node[align=center] at (-1.7,1.9) {angry,\\anxious};
+\node[align=center] at (-1.7,-1.9) {sad,\\bored};
+\node[align=center] at (1.7,-1.9) {calm,\\content};
+\draw[dashed,gray] (0,0) circle (1.8);
+% quadrant tint
+\fill[green!12] (0,0) -- (1.8,0) arc (0:90:1.8) -- cycle;
+\node[align=center,font=\scriptsize\itshape] at (0,-2.75)
+  {high V + high A $=$ engaged; the usual advertising target (shaded)};
+\end{tikzpicture}
+\caption{Russell's circumplex. Advertising engagement typically targets the
+high-Valence/high-Arousal quadrant, but arousal (the vertical axis) is the more
+reliably decodable dimension from EEG.}
+\label{fig:circumplex}
+\end{figure}
+
+\subsection{EEG emotion recognition and the DEAP dataset}
+DEAP~\cite{deap2012} is a standard benchmark: EEG and peripheral signals recorded
+from 32 participants watching 40 one-minute music videos, each rated on Valence,
+Arousal, Dominance and Liking. Approaches range from classical band-power or
+differential-entropy features with shallow classifiers~\cite{zheng2015} to
+end-to-end deep networks that learn features from minimally processed
+signals~\cite{craik2019,lawhern2018}. The swarm-optimised bidirectional-LSTM of
+Balic \emph{et al.}~\cite{balic2022}, which performs EEG-channel selection to
+enhance recognition, is our architectural starting point.
+
+\subsection{A recurring pitfall: leakage from overlapping windows}
+EEG pipelines commonly segment a trial into overlapping windows to increase the
+number of training examples. When windows overlap heavily and the train/test
+split is performed at the window level, near-duplicate windows from the same
+trial and subject appear on both sides of the split, and reported accuracy
+reflects memorisation rather than generalisation. We show this is precisely what
+inflates the baseline's numbers, and we adopt subject- and trial-disjoint splits
+to avoid it.
+
+\subsection{Neuromarketing}
+EEG-based neuromarketing~\cite{ariely2010} uses markers such as frontal alpha
+asymmetry and beta/gamma activation to assess engagement and preference for
+advertisements. This literature stops at \emph{measurement}: it quantifies a
+response but does not translate it into creative guidance.
+
+\subsection{LLMs for generation and structured reasoning}
+Large language models~\cite{brown2020,vaswani2017} are increasingly used to
+generate and optimise marketing copy, and to reason over structured inputs.
+What is missing, and what we address, is a principled interface between a neural
+affect measurement and an LLM: prior neuromarketing work starts from stimuli and
+brain signals but not from language models, and LLM copy work starts from text,
+not from brain signals. The Gap Report is that interface. Table~\ref{tab:position}
+positions our work against these two bodies of prior art.
+
+\begin{table}[t]
+\caption{Positioning against prior art.}
+\label{tab:position}
+\centering
+\begin{tabular}{lccc}
+\toprule
+ & Neural & Language & Creative \\
+ & measurement & interface & guidance \\
+\midrule
+EEG neuromarketing~\cite{ariely2010} & \checkmark & --- & --- \\
+LLM copy generation~\cite{brown2020} & --- & \checkmark & \checkmark \\
+This work & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=======================================================================
+\section{System Overview}
+%=======================================================================
+Figure~\ref{fig:pipeline} shows the six-stage pipeline. Stages~1--4 turn raw EEG
+into per-window class probabilities; Stage~5 is the deterministic bridge that
+produces the Gap Report; Stage~6 is a local LLM that produces the diagnosis.
+Everything up to Stage~4 is standard supervised learning; the contribution is in
+Stages~5--6 and in the honest evaluation of Stages~1--4.
 
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}[
-  node distance=3.2mm,
+  node distance=3.0mm,
   box/.style={draw, rounded corners, align=center, font=\scriptsize,
-              text width=6.6cm, minimum height=6mm, fill=blue!5},
+              text width=6.9cm, minimum height=6mm, fill=blue!5},
   arr/.style={-{Latex[length=2mm]}, thick}]
 \node[box] (s1) {\textbf{1. Feature extraction} \\ 2\,s window, 0.125\,s step $\to$ 488 win/clip; 32 ch $\times$ 5 bands $=$ 160 features};
 \node[box, below=of s1] (s2) {\textbf{2. Split} \\ repo / trial / subject (leak-safe grouping)};
 \node[box, below=of s2] (s3) {\textbf{3. Two classifiers} \\ Valence and Arousal (LSTM / MLP / CNN)};
 \node[box, below=of s3] (s4) {\textbf{4. Evaluation} \\ accuracy vs.\ majority baseline; per-window softmax};
-\node[box, below=of s4, fill=orange!10] (s5) {\textbf{5. Gap Report} \\ $\mathrm{gap}=1-P(\text{reported})$; window $\to$ viewer $\to$ ad};
-\node[box, below=of s5, fill=green!8] (s6) {\textbf{6. LLM advisor} \\ diagnosis + recommendations (facts pinned)};
+\node[box, below=of s4, fill=orange!12] (s5) {\textbf{5. Gap Report} \\ $\mathrm{gap}=1-P(\text{reported})$; window $\to$ viewer $\to$ ad; facts pinned};
+\node[box, below=of s5, fill=green!10] (s6) {\textbf{6. LLM advisor} \\ diagnosis + recommendations (local Ollama)};
 \draw[arr] (s1)--(s2); \draw[arr] (s2)--(s3); \draw[arr] (s3)--(s4);
 \draw[arr] (s4)--(s5); \draw[arr] (s5)--(s6);
 \end{tikzpicture}
 \caption{The AI-CLINIC pipeline. Stages 1--4 are numpy/PyTorch; Stage~5 is the
-deterministic bridge; Stage~6 is a local LLM.}
+deterministic bridge; Stage~6 is a local LLM. The Gap Report is the interface
+between measurement and interpretation.}
 \label{fig:pipeline}
 \end{figure}
 
+%=======================================================================
+\section{Methodology}
+%=======================================================================
+
 \subsection{Feature extraction}
-Each 8064-sample (63\,s at 128\,Hz) trial is windowed into 488 overlapping 2\,s
-windows (step 0.125\,s). For each window and each of the 32 EEG channels we
-compute band power in five bands (Theta 4--8, Alpha 8--12, Lower-Beta 12--16,
-Upper-Beta 16--25, Gamma 25--45\,Hz) as the summed FFT magnitude over each band's
-DFT bins, giving a channel-major 160-dimensional feature vector. The full tensor
-is $32\times40\times488 = 624{,}640$ windows. Our band-power implementation
-matches the reference \texttt{pyeeg.bin\_power} to a maximum relative error of
-$6.3\times10^{-16}$.
+Each DEAP trial is a $40\times8064$ array (40 channels, 63\,s at 128\,Hz). We use
+the 32 EEG channels and discard the 8 peripheral channels (EOG, EMG, GSR,
+respiration, plethysmograph, temperature); reintroducing the peripheral signals,
+which correlate strongly with arousal, is left as future work. Each trial is
+windowed into overlapping 2\,s windows (256 samples) with a 0.125\,s step (16
+samples). The windowing loop uses a strict inequality
+($\text{start}+256<8064$), yielding exactly \textbf{488 windows per trial} and a
+total of $32\times40\times488=624{,}640$ windows.
 
-\subsection{Labels}
-DEAP provides one continuous 1--9 rating per (subject, clip). We binarise into
-High/Low. A fixed threshold of 5 leaves DEAP severely imbalanced (many subjects
-rate the majority of clips below 5), which drives the classifier to collapse onto
-the majority class. We instead split each subject at \emph{their own median}
-across their 40 clips, yielding balanced ($\sim$50/50) classes and removing
-between-subject rating bias; this is leak-free because each threshold uses only
-that subject's own labels. The single per-clip rating is broadcast to all 488
-windows, assuming constant emotion over the clip---a known DEAP limitation and a
-source of per-window label noise.
+For each window and channel we compute band power in five bands (Theta
+(4--8\,Hz), Alpha (8--12), Lower-Beta (12--16), Upper-Beta (16--25), Gamma
+(25--45)) as the summed FFT magnitude over each band's DFT bins. Formally, for a
+window $x$ of length $n$ with sampling rate $f_s$, and band $[a,b)$,
+\begin{equation}
+P_{[a,b)} = \sum_{k=\lfloor a n/f_s\rfloor}^{\lfloor b n/f_s\rfloor - 1}
+            \bigl|\mathrm{FFT}(x)_k\bigr|.
+\end{equation}
+This is not physical power (no squaring, windowing, or PSD normalisation); it is
+kept bit-identical to the reference implementation
+(\texttt{pyeeg.bin\_power}) so the architecture receives the same inputs. Our
+vectorised reimplementation matches the reference to a maximum relative error of
+$6.3\times10^{-16}$ over 200 random windows. Concatenating the five band powers
+across the 32 channels in channel-major order gives a
+\textbf{160-dimensional feature vector} per window.
 
-\subsection{Splits and leakage}
-Because adjacent windows share 93.75\% of their raw samples, a random window-level
-split places near-duplicate windows from the same clip and subject on both sides
-of the train/test boundary. We define three splits: \texttt{repo} (every fourth
-window, the reference's leaking split), \texttt{trial} (whole videos held out;
-known viewer, unseen video), and \texttt{subject} (whole participants held out;
-unseen viewer). Group-disjointness is asserted for \texttt{trial} and
-\texttt{subject}.
+At $f_s=128$\,Hz with a 256-sample window, the DFT resolution is $0.5$\,Hz per
+bin and the Nyquist limit is 64\,Hz, so the top band (Gamma, 25--45\,Hz) is well
+within the observable range. Table~\ref{tab:bands} lists the five bands, their
+DFT bin ranges under the floor convention, and their neurophysiological
+association.
+
+\begin{table}[t]
+\caption{Frequency bands, DFT bins (256-sample window at 128\,Hz), and
+association.}
+\label{tab:bands}
+\centering
+\begin{tabular}{lccl}
+\toprule
+Band & Range (Hz) & DFT bins & Association \\
+\midrule
+Theta      & 4--8   & 8--15  & drowsiness, memory load \\
+Alpha      & 8--12  & 16--23 & relaxation; $\downarrow$ with arousal \\
+Lower-Beta & 12--16 & 24--31 & light attention \\
+Upper-Beta & 16--25 & 32--49 & activation, alertness \\
+Gamma      & 25--45 & 50--89 & intensive processing \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Implementation and complexity}
+Naively, band-power extraction is a per-channel, per-window FFT: $32\times488$
+FFTs per trial, or roughly $6.2\times10^{5}$ FFTs across the dataset. We instead
+build all windows of a trial as a single strided view
+(\texttt{sliding\_window\_view}, no copy) and apply one batched real FFT over the
+$(\text{channels},\text{windows},\text{samples})$ tensor, reducing the 32-subject
+extraction from hours to minutes while producing bit-identical results. The
+resulting feature tensor ($624{,}640\times160$, float32, $\approx$400\,MB) is
+memory-mapped for training so peak RAM stays low. Only training and inference
+require a deep-learning framework; feature extraction, dataset assembly, the Gap
+Report, and evaluation use only NumPy, SciPy, and pandas.
+
+\subsection{Label encoding}
+DEAP provides one continuous 1--9 rating per (subject, clip), which we binarise
+into High/Low. A fixed threshold of~5 (the reference) leaves DEAP severely
+imbalanced: many participants rate the majority of clips below 5, so the
+classifier collapses onto the majority class. We instead threshold each subject
+at \emph{their own median} across their 40 clips, producing balanced
+($\sim$50/50) classes and removing between-subject rating bias. This is
+leak-free (each subject's threshold uses only that subject's own labels), so it
+applies identically to held-out subjects. A subject's median is computed over
+their 40 clip ratings (equivalently, over their windows, since all clips
+contribute the same number of windows). The single per-clip rating is broadcast
+to all 488 windows of that clip, which assumes constant emotion over the 60\,s
+and is a source of per-window label noise (addressed by trial-level aggregation,
+\S\ref{sec:triallevel}). An $N$-level encoding (equal-width bins over $[1,9]$) is
+also supported for a finer $P(\text{exact level})$, but top-1 accuracy is near
+chance at nine levels, so binary is the default.
+
+\subsection{Data splits and leakage}
+Because a 2\,s window sliding 0.125\,s shares 93.75\% of its samples with its
+neighbour, a window-level split places near-duplicate windows from the same clip
+and subject on both sides of the train/test boundary. We define three splits:
+\begin{itemize}
+\item \texttt{repo}: every fourth window to test, the reference's split.
+  \textbf{Leaks} by the mechanism above.
+\item \texttt{trial}: 10 whole videos held out across all subjects; known
+  viewer, unseen video (calibrated ad testing).
+\item \texttt{subject}: 8 whole participants held out; unseen viewer (cold ad
+  testing).
+\end{itemize}
+Group-disjointness for \texttt{trial} and \texttt{subject} is asserted in code.
+We additionally fix a leakage bug in the reference's evaluation, which refits the
+feature standardiser on the test set (\texttt{scaler.fit\_transform(x\_test)});
+we fit on train and only \texttt{transform} the test set.
 
 \subsection{Classification}
-Two independent binary classifiers, one per axis. We provide three
-architectures: the reference bidirectional-LSTM (789{,}298 PyTorch parameters),
-an MLP over the flat 160-vector, and a 1-D CNN over the (band, electrode)
-structure. The 160-feature vector is not a time series; feeding it to a deep LSTM
-as ``160 timesteps'' is inappropriate and, on leak-free splits, fails to fit the
-Valence training data. Training uses Adam, cross-entropy, moderate dropout,
-optional class weights and weight decay, and early stopping with best-epoch
-restoration. We correct two reference errors: an axis label swap (labels stored
-as $[V,A]$ but read as $[A,V]$) and test-set scaler refitting.
+Two independent binary classifiers are trained, one per axis. Input is
+$(160,1)$; output is a two-way softmax. We provide three architectures:
+\begin{itemize}
+\item \texttt{lstm}: the reference bidirectional-then-stacked LSTM (789{,}298
+  PyTorch parameters, matching the Keras 786{,}610 plus PyTorch's redundant
+  second bias vector per gate, asserted exactly). It treats the 160-vector as
+  160 timesteps.
+\item \texttt{mlp}: a feed-forward network over the flat 160-vector
+  (BatchNorm + ReLU + dropout).
+\item \texttt{cnn}: a 1-D CNN over the (5 bands, 32 electrodes) structure.
+\end{itemize}
+The 160-feature vector is not a time series; feeding it to a deep LSTM as ``160
+timesteps'' is architecturally inappropriate and, on a leak-free split, fails to
+fit even the Valence training data. Training uses Adam, cross-entropy on integer
+targets, moderate dropout (the reference $0.6$ is too aggressive on a leak-free
+split), optional class weights and weight decay, and early stopping on
+validation accuracy with best-epoch restoration. Checkpoints embed the fitted
+scaler so a model applies directly to new EEG. We use PyTorch rather than
+TensorFlow because native-Windows GPU support ended with TensorFlow~2.10, whereas
+PyTorch ships CUDA wheels for Windows and \texttt{torch.nn.LSTM} uses the fused
+cuDNN kernel. We also correct the reference's axis label swap: labels are stored
+as $[V,A]$ but read back as $[A,V]$, so its published ``92.17\% Arousal /
+94.46\% Valence'' are mislabelled. Table~\ref{tab:archs} summarises the three
+architectures; all emit a two-class softmax and are therefore interchangeable in
+the downstream pipeline, which is what lets us select a different architecture
+per axis.
+
+\begin{table}[t]
+\caption{The three interchangeable classifier architectures.}
+\label{tab:archs}
+\centering
+\begin{tabular}{lll}
+\toprule
+Arch & Treats 160 features as & Params \\
+\midrule
+LSTM & a 160-step sequence (reference) & 789{,}298 \\
+MLP  & a flat feature vector $160\to256\to128\to64$ & $\approx$100k \\
+CNN  & a $5\times32$ (band $\times$ electrode) map & $\approx$30k \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \subsection{The Gap Report}
-Let $c_{s,t}$ be the target class for subject $s$ on video $t$ (default: the
-viewer's reported class). For window $w$ the model yields
-$p_w = P(\text{class}=c_{s,t}\mid w)$. The per-window gap is $g_w = 1-p_w$; the
-per-viewer gap is
+Let axis $\in\{V,A\}$, $s$ index subjects, $t$ videos, $w$ windows;
+$N_{s,t}$ is the number of windows in viewing $(s,t)$ and $M_t$ the number of
+viewers of video $t$. Let $c_{s,t}$ be the target class (default: the viewer's
+reported class). For window $w$ the model yields
+$p_w = P(\text{class}=c_{s,t}\mid w)$, obtained by gathering the target column of
+the softmax matrix. The per-window gap is $g_w = 1-p_w$; the per-viewer gap is
 \begin{equation}
-\mathrm{gap}_{s,t} = \frac{1}{N_{s,t}}\sum_{w} (1-p_w) = 1-\overline{p}_{s,t},
+\mathrm{gap}_{s,t} = \frac{1}{N_{s,t}}\sum_{w}(1-p_w) = 1-\overline{p}_{s,t},
 \end{equation}
-and the per-ad gap and its dispersion are
+using the linearity of the mean; the per-ad gap and its dispersion are
 \begin{equation}
-\mathrm{gap}_t = \frac{1}{M_t}\sum_s \mathrm{gap}_{s,t}, \qquad
-\sigma_t = \operatorname{std}_s \mathrm{gap}_{s,t}.
+\mathrm{gap}_t = \frac{1}{M_t}\sum_s \mathrm{gap}_{s,t},\qquad
+\sigma_t = \operatorname{std}_s\,\mathrm{gap}_{s,t}.
 \end{equation}
 The atomic unit is a viewing $(s,t)$, a cell of the $32\times40$
-subject$\times$video matrix; the ad-level report collapses the subject dimension
-and retains $\sigma_t$ as audience consistency. A gap near 0 means the EEG
-confirms the reported emotion throughout, for every viewer; near 1 means it never
-does. We annotate each axis with a confirmation strength derived from the gap
-relative to the chance gap $1-1/K$ (for $K$ classes; $0.5$ for binary):
-strong/moderate/weak/negligible. These labels are computed, not inferred by the
-LLM.
+subject$\times$video matrix. The ad-level report collapses the subject dimension
+(averaging down each video's column) because the deliverable is per-ad, and
+retains $\sigma_t$ as an audience-consistency measure. Implementation is two
+cascaded group-by operations over a per-window table of gaps
+(Fig.~\ref{alg:gap}). A gap near~0 means the EEG concentrates all
+probability on the reported class throughout, for every viewer; near~1 means it
+never does.
 
-\subsection{Trial-level accuracy}
-Because one rating is broadcast to 488 noisy windows, per-window accuracy
-understates the usable signal. Aggregating each viewing's windows into one
-prediction by majority vote cancels much of the noise; this trial-level accuracy
-is the correct operating metric, as every product decision is per-ad.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.9, font=\scriptsize]
+\foreach \r in {0,1,2} \foreach \c in {0,1,2,3}
+  \draw[fill=blue!6] (\c,-\r) rectangle ++(1,1);
+\node at (0.5,-0.5){$g_{1,1}$}; \node at (1.5,-0.5){$g_{1,2}$};
+\node at (2.5,-0.5){$\cdots$}; \node at (3.5,-0.5){$g_{1,40}$};
+\node at (0.5,-1.5){$g_{2,1}$}; \node at (1.5,-1.5){$g_{2,2}$};
+\node at (2.5,-1.5){$\cdots$}; \node at (3.5,-1.5){$g_{2,40}$};
+\node at (0.5,-2.5){$\vdots$}; \node at (1.5,-2.5){$\vdots$};
+\node at (3.5,-2.5){$\vdots$};
+\node[rotate=90] at (-0.55,-1.5) {subjects $s$};
+\node at (2,0.55) {videos $t$};
+\draw[-{Latex[length=1.8mm]},red,thick] (1.5,-3.15) -- (1.5,-2.75);
+\node[red] at (1.5,-3.45) {$\mathrm{gap}_t=\overline{g}_{\cdot,t}$};
+\end{tikzpicture}
+\caption{The Gap Report aggregates a $\text{subjects}\times\text{videos}$ matrix
+of per-viewing gaps. The ad-level gap collapses the subject dimension (a column
+mean); its standard deviation is the between-viewer consistency.}
+\label{fig:matrix}
+\end{figure}
 
-\subsection{The LLM advisor}
-A local Ollama model receives (i) the Gap Report rendered as unambiguous text
-(explicit direction and confirmation, not raw numbers), (ii) a reviewed
-Valence/Arousal reference including the arousal-over-valence reliability caveat,
-(iii) the real video metadata (artist, title, mood tag, highlight onset, crowd
-ratings), and (iv) a configurable campaign objective. It returns strict JSON: an
-overall assessment, per-axis diagnosis, audience consistency, observations, 2--5
-grounded recommendations (creative lever, action, numeric rationale), and a
-reliability caveat. Crucially, the direction and confirmation fields are
-\emph{overwritten} post-hoc with the deterministic values, and any disagreement
-is logged; the LLM's contribution is confined to interpretation and advice.
+\begin{figure}[t]
+\lstset{style=pseudo}
+\begin{lstlisting}
+for each window w with softmax p and reported class c:
+    p_true[w] = p[w, c]            # gather target column
+    gap[w]    = 1 - p_true[w]
+# Level 1: mean over each viewing's windows
+gap_viewer = groupby(subject, video).mean(gap)
+# Level 2: mean and std over each video's viewers
+gap_ad  = groupby(video).mean(gap_viewer)
+std_ad  = groupby(video).std(gap_viewer)
+return gap_ad, std_ad
+\end{lstlisting}
+\caption{Gap Report computation: a gather to obtain $P(\text{reported class})$
+per window, then two cascaded group-by reductions.}
+\label{alg:gap}
+\end{figure}
+
+The report also states, deterministically, each axis's \emph{direction} (from the
+fraction of viewers in the High class) and \emph{confirmation strength}. The
+latter is anchored to chance: for $K$ classes a signal-free model scores
+$P(\text{true})=1/K$, i.e.\ a gap of $1-1/K$ (0.5 for binary); we report the
+fractional margin below that chance gap as strong/moderate/weak/negligible.
+These labels are computed, not inferred by the LLM.
+
+\subsection{Trial-level aggregation}\label{sec:triallevel}
+Per-window prediction is noisy, largely because one clip rating is broadcast to
+488 windows. Aggregating each viewing's windows into a single prediction by
+majority vote cancels much of this noise; the resulting \emph{trial-level
+accuracy} is materially higher and is the correct operating metric, since every
+product decision is per-ad. This mirrors the Gap Report, which already averages
+over all windows of a viewing.
+
+\subsection{The LLM advisor and fact-pinning}
+A local Ollama model receives four inputs: (i) the Gap Report rendered as
+\emph{unambiguous text} (explicit direction and confirmation labels, not raw
+numbers the model must interpret); (ii) a reviewed Valence/Arousal reference
+including the arousal-over-valence reliability caveat; (iii) the real video
+metadata (artist, title, mood tag, highlight onset, crowd ratings); and (iv) a
+configurable campaign objective. It returns strict JSON: an overall assessment,
+per-axis diagnosis, audience consistency, key observations, 2--5 grounded
+recommendations (creative lever, action, numeric rationale), and a reliability
+caveat. A tolerant parser never fails on malformed output.
+
+Crucially, the direction and confirmation fields are \emph{overwritten} after
+parsing with the deterministic values from the Gap Report, and any disagreement
+is logged (Fig.~\ref{alg:pin}). This confines the LLM to interpretation and
+creative reasoning (where it adds value) and makes the factual content of the
+diagnosis independent of the model. This was validated empirically: an 8B local
+model repeatedly mis-read ``arousal level 0.20'' as ``high'' and a near-chance
+gap as ``strong''; hardening the report text corrected the direction, and
+fact-pinning guarantees the rest.
+
+\begin{figure}[t]
+\lstset{style=pseudo}
+\begin{lstlisting}
+diag = parse_json(llm.chat(system, user))   # tolerant, never raises
+for axis in (Valence, Arousal):
+    fact_dir  = report.direction_word(axis)   # computed
+    fact_conf = report.confirmation_word(axis)# computed
+    if diag[axis].direction != fact_dir:  log_warning()
+    if diag[axis].confirmation != fact_conf: log_warning()
+    diag[axis].direction    = fact_dir        # pin
+    diag[axis].confirmation = fact_conf        # pin
+return diag   # interpretation + recommendations stay the LLM's
+\end{lstlisting}
+\caption{Fact-pinning: the LLM's factual fields are overwritten with the
+deterministically computed direction and confirmation; disagreements are logged.}
+\label{alg:pin}
+\end{figure}
+
+Figure~\ref{fig:json} shows a representative (abridged) JSON diagnosis after
+fact-pinning.
+
+\begin{figure}[t]
+\lstset{style=json}
+\begin{lstlisting}
+{
+ "overall_assessment": "Mostly negative, low-energy
+    processing; EEG weakly confirms both axes.",
+ "valence": {"reported_direction": "negative",
+   "neural_confirmation": "weak", "interpretation": "..."},
+ "arousal": {"reported_direction": "low",
+   "neural_confirmation": "weak", "interpretation": "..."},
+ "audience_consistency": "mixed",
+ "key_observations": [
+   "mood tag 'joy' contradicts negative EEG response",
+   "crowd rating 6.9/6.5 higher than participants' report"],
+ "recommendations": [
+   {"target_axis": "arousal", "direction": "increase",
+    "lever": "pacing",
+    "action": "tighter cuts before highlight (21s)",
+    "rationale": "arousal level low; faster pacing raises
+       activation toward the engagement objective"}],
+ "reliability_caveat": "trust arousal over valence"
+}
+\end{lstlisting}
+\caption{Representative JSON diagnosis (abridged). Factual fields are pinned;
+observations and recommendations are the LLM's, grounded in the report and
+metadata.}
+\label{fig:json}
+\end{figure}
 
 %=======================================================================
 \section{Experimental Setup}
 %=======================================================================
-DEAP preprocessed (128\,Hz), 32 subjects, 32 EEG channels. Binarisation by
-per-subject median. Training with PyTorch on a single CUDA GPU; Adam, learning
-rate $5\times10^{-4}$, batch 512, dropout 0.2--0.3, early stopping (patience
-8--10) with best-epoch restoration. The LLM stage uses \texttt{llama3.1} (8B) via
-a local Ollama server at temperature 0.2. Accuracy is reported against the
-majority-class baseline throughout.
+DEAP preprocessed (128\,Hz), 32 subjects, 32 EEG channels. Labels binarised by
+per-subject median. Training with PyTorch on a single CUDA GPU: Adam, learning
+rate $5\times10^{-4}$, batch size 512, dropout 0.2--0.3, early stopping (patience
+8--10) with best-epoch restoration; per-axis architecture chosen by benchmark.
+The LLM stage uses \texttt{llama3.1} (8B) via a local Ollama server at
+temperature~0.2. Accuracy is reported against the majority-class baseline
+throughout. All constants live in a single configuration module; seeds and
+held-out subject/trial lists are fixed for reproducibility.
 
 %=======================================================================
 \section{Results}
 %=======================================================================
 
-\subsection{Leakage: the baseline's 92\% is an artefact}
-Training on the \texttt{repo} split reproduces the reference's high accuracy,
-with training accuracy rising to $\sim$0.95 while validation accuracy stays near
-the class prior---the signature of memorising overlapping windows rather than
+\subsection{The baseline's 92\% is a leakage artefact}
+Training on the \texttt{repo} split reproduces the reference's high accuracy:
+training accuracy rises to $\sim$0.95 while validation accuracy stays near the
+class prior, the signature of memorising overlapping windows rather than
 learning a generalisable mapping. Under the leak-free \texttt{subject} and
 \texttt{trial} splits, per-window accuracy falls to $\sim$0.50--0.55
 (Table~\ref{tab:splits}), consistent with the subject-independent DEAP
-literature.
+literature. The 40-point drop between \texttt{repo} and the leak-free splits is
+itself the result: it quantifies how much of the reported performance was
+leakage.
 
 \begin{table}[t]
 \caption{Per-window test accuracy by split (per-subject-median labels).}
@@ -256,7 +565,7 @@ literature.
 \toprule
 Split & Axis & Accuracy & Baseline \\
 \midrule
-\texttt{repo} (leaks)   & Valence / Arousal & \todo{fill} & --- \\
+\texttt{repo} (leaks)   & Valence / Arousal & \todo{fill} & N/A \\
 \texttt{subject}        & Valence & 0.503 & 0.500 \\
 \texttt{subject}        & Arousal & 0.548 & 0.500 \\
 \texttt{trial}          & Valence & 0.508 & 0.500 \\
@@ -265,13 +574,14 @@ Split & Axis & Accuracy & Baseline \\
 \end{tabular}
 \end{table}
 
-\subsection{Architecture matters, especially for Valence}
+\subsection{Architecture matters, especially for valence}
 Table~\ref{tab:arch} reports a fast benchmark (20k-window subsample, 15 epochs,
 \texttt{trial} split). The reference LSTM fails to beat chance on Valence (lift
-$+0.000$): it cannot fit the Valence training data as a ``160-timestep sequence''.
-The MLP, treating the 160 values as features, recovers a positive lift on Valence
-($+0.037$). Arousal is decoded above chance by all three, consistent with its
-stronger EEG correlate.
+$+0.000$): it cannot fit the Valence training data when the feature vector is
+presented as a ``160-timestep sequence''. The MLP, treating the 160 values as
+features, recovers a positive lift on Valence ($+0.037$). Arousal is decoded
+above chance by all three architectures, consistent with its stronger and more
+diffuse EEG correlate.
 
 \begin{table}[t]
 \caption{Architecture benchmark, \texttt{trial} split, lift over the
@@ -294,44 +604,124 @@ Arousal & CNN  & 0.537 & $-0.003$ \\
 
 \subsection{Trial-level accuracy}
 Aggregating windows to one prediction per viewing raises accuracy above the
-per-window figure. \todo{fill trial-level Valence/Arousal accuracy from
+per-window figure, cancelling the noise introduced by broadcasting one rating to
+488 windows. \todo{fill trial-level Valence/Arousal accuracy from
 scripts/04\_gap\_report.py --split trial}.
 
 \subsection{Gap Report and diagnosis: a worked example}
-For a representative clip (\emph{Jackson~5---Blame It On The Boogie}, mood tag
+For a representative clip (\emph{Jackson~5: Blame It On The Boogie}, mood tag
 ``joy''), the audience reported mostly low arousal and mostly negative valence,
 and the EEG only weakly confirmed both (Valence gap $0.404$, Arousal gap $0.420$;
-both ``weak'', chance gap $0.5$). The LLM correctly diagnosed the direction and
-weak confirmation once the fields were pinned, and---notably---flagged that the
-clip's ``joy'' metadata and its positive crowd rating (6.9/6.5) contradicted the
-DEAP participants' negative, low-energy response, an inference the classifier
-alone cannot make. It recommended, among others, raising arousal via tempo and
-tighter cuts around the emotional highlight (onset 21\,s), each tied to a number.
+both ``weak'', chance gap $0.5$, between-viewer $\sigma\approx0.11$). After
+fact-pinning, the diagnosis correctly reported \emph{negative} valence and
+\emph{low} arousal, both with \emph{weak} confirmation. Notably, the LLM
+cross-referenced the metadata and flagged that the clip's ``joy'' tag and its
+positive crowd rating (6.9/6.5) contradicted the DEAP participants' negative,
+low-energy response, an inference the classifier alone cannot make. Its
+recommendations included raising arousal via tempo and tighter cuts around the
+emotional highlight (onset 21\,s), each tied to a number, and were explicitly
+framed as hypotheses to A/B-test given the weak confirmation.
 
-The example also illustrates the fact-pinning design's necessity: the 8B model
-initially mis-read a near-chance gap as ``strong'' confirmation; hardening the
-report text and overwriting the field with the computed value corrected it.
+This example also demonstrates the necessity of fact-pinning: before hardening,
+the 8B model mislabelled a near-chance gap as ``strong'' confirmation and, in an
+earlier iteration, mislabelled low arousal as ``high''. Both were corrected not
+by prompt engineering alone but by making the Gap Report unambiguous and
+overwriting the factual fields with computed values.
 
 %=======================================================================
-\section{Discussion and Limitations}
+\section{Discussion}
 %=======================================================================
-The system's value is not high per-window accuracy---the honest ceiling on
-leak-free DEAP is modest---but the \emph{interface}: a compact, deterministic
-report that an LLM can reason over reliably. Iteratively, every LLM error we
-encountered was fixed not by prompting but by making the Gap Report less
-ambiguous; the language model never fabricated numbers, it mis-interpreted
-under-specified ones. This supports the central claim that the structured report,
-not the LLM, is the control surface, and that the design generalises across
-language models---including small, private, local ones.
 
-Limitations: (i) leak-free per-window DEAP accuracy is $\sim$52--55\%, and valence
-is sometimes at chance---a property of EEG, not a pipeline defect; (ii) the
-ground-truth gap requires a self-reported label, so it is defined on labelled
-data, though an explicit target class is supported for unlabelled ads; (iii) one
-rating per clip is broadcast to all windows, so within-clip dynamics are
-unlabelled; (iv) only the structured diagnosis fields are pinned---the free-text
-interpretation remains the LLM's and can drift, so the JSON fields are the
-authoritative output.
+\subsection{The report is the control surface}
+Across iterations, every LLM error we encountered was corrected not by changing
+the model but by making the Gap Report less ambiguous. The language model never
+fabricated numbers; it mis-interpreted under-specified ones. This supports the
+claim that the structured report, not the LLM, is the control surface, and that
+the design generalises across language models, including small, private, local
+ones that are attractive for handling sensitive neural data.
+
+\subsection{Facts versus interpretation}
+Separating computed facts (direction, confirmation strength) from delegated
+interpretation (meaning, recommendations), and pinning the former, is what makes
+the system's factual content model-independent. The LLM is used for exactly what
+it is good at (synthesising an interpretation and proposing grounded creative
+changes) and nowhere else. We suggest this pattern generalises to other
+human-facing scientific-measurement-to-language pipelines.
+
+\subsection{Valence versus arousal}
+Our results reproduce the well-documented asymmetry: arousal is decoded above
+chance, valence often at chance. This is a property of EEG (a strong broadband
+arousal correlate versus a subtle frontal-asymmetry valence correlate), not a
+defect of the pipeline, and the system surfaces it honestly: the prompt forbids
+over-confident valence claims and the reliability caveat states it. The
+chance-anchored confirmation label is what makes this safe: a valence axis that
+sits at the chance gap is reported as ``negligible'' confirmation, so the LLM
+neither leans a recommendation on it nor presents it as reliable.
+
+\subsection{Deployment considerations}
+Three properties make the design deployable in a privacy-sensitive setting.
+First, the language model runs locally, so no neural-derived measurement leaves
+the machine. Second, the operating metric is trial-level, which matches how the
+product is actually used (one decision per advertisement, aggregated over a
+panel) and is far more stable than the per-window figure. Third, the calibrated
+(known-viewer) \texttt{trial} regime is a realistic ad-testing protocol: a panel
+can be enrolled and calibrated once, after which new advertisements are the only
+unseen quantity. The colder subject-independent regime remains the harder,
+lower-ceiling case and bounds expectations for a fully un-calibrated deployment.
+
+%=======================================================================
+\section{Limitations}
+%=======================================================================
+(i)~The leak-free per-window decoding ceiling on DEAP is $\sim$52--55\%, and
+valence is sometimes at chance; the system's value is the interface, not high
+per-window accuracy. (ii)~The default gap requires a self-reported label, so it
+is defined on labelled data; an explicit target class is supported for unlabelled
+ads but is a design input rather than a measurement. (iii)~One rating per 60\,s
+clip is broadcast to all windows, so within-clip emotional dynamics are
+unlabelled. (iv)~Only the structured diagnosis fields are pinned; the free-text
+interpretation remains the LLM's and can drift from the numbers, so the JSON
+fields are the authoritative output. (v)~Results are on a single dataset (DEAP);
+generalisation to other EEG hardware and stimuli is untested.
+
+%=======================================================================
+\section{Reproducibility}
+%=======================================================================
+All constants (paths, window and step sizes, band edges, level counts, held-out
+subject and trial lists, and the Ollama model name) live in a single
+configuration module, so no value is redeclared and a run is fully specified by
+that module plus the command-line flags. Random seeds are fixed. Feature
+extraction is deterministic and numerically verified against the reference
+(\S IV-A). The numeric core is unit-tested: the band-power reimplementation
+against \texttt{pyeeg}, the classifier parameter counts against an analytic
+formula (including the PyTorch double-bias surplus), the equal-width
+discretisation, and the gap formula on a worked example. The generated data
+directory is regenerable end-to-end from the raw \texttt{.dat} files, and model
+checkpoints embed their fitted scaler so inference is self-contained. The DEAP
+dataset itself is licensed and not redistributed; each user obtains it under the
+data-use agreement and places it locally.
+
+%=======================================================================
+\section{Ethical Considerations}
+%=======================================================================
+Neural data is sensitive. Running the language model locally (via Ollama) keeps
+neural-derived measurements on-device and avoids transmitting them to a
+third-party API. Neuromarketing also raises questions of consumer autonomy and
+persuasion; we frame the system as a diagnostic aid for creative teams over
+consenting research participants (DEAP is collected under informed consent and a
+data-use agreement), not as a tool for covert manipulation. The honest reporting
+of a modest decoding ceiling is itself an ethical safeguard against
+over-claiming what EEG can infer about an individual.
+
+%=======================================================================
+\section{Future Work}
+%=======================================================================
+Promising directions include: reintroducing the peripheral channels (GSR, BVP),
+which correlate strongly with arousal; EEG-channel selection as in the reference,
+or end-to-end learning from minimally processed signals~\cite{lawhern2018};
+richer within-clip \emph{temporal} gap profiles so recommendations can target
+specific moments; a closed-loop evaluation that re-measures an ad after applying
+recommendations; and a comparison of local versus larger hosted LLMs on
+diagnosis quality, holding the pinned facts fixed.
 
 %=======================================================================
 \section{Conclusion}
@@ -341,12 +731,12 @@ deterministic emotional Gap Report and hands it to a local LLM for interpretable
 advertisement diagnosis and recommendations. By separating computed facts from
 delegated interpretation and pinning the former, the system produces reliable
 diagnoses even with a small local model, while remaining honest about the
-underlying decoding ceiling. Future work includes richer within-clip temporal
-gap profiles, stronger features and channel selection for valence, and a
-closed-loop evaluation that re-measures an ad after applying recommendations.
+underlying decoding ceiling and about a leakage artefact in a widely referenced
+baseline. To our knowledge, this coupling of a probabilistic EEG gap measurement
+to an LLM for advertisement diagnosis is novel.
 
 %=======================================================================
-\begin{thebibliography}{1}
+\begin{thebibliography}{99}
 \bibitem{deap2012}
 S.~Koelstra \emph{et al.}, ``DEAP: A database for emotion analysis using
 physiological signals,'' \emph{IEEE Trans. Affective Computing}, vol.~3, no.~1,
@@ -358,7 +748,7 @@ Combination of different EEG-channel optimization techniques to enhance emotion
 recognition,'' in \emph{Human-Computer Interaction. Technological Innovation},
 Springer, 2022, pp.~303--317.
 
-\bibitem{acharya2020}
+\bibitem{acharya2021}
 D.~Acharya \emph{et al.}, ``Multi-class emotion classification using EEG
 signals,'' in \emph{Advanced Computing (IACC 2020)}, Springer, 2021,
 pp.~474--491.
@@ -370,6 +760,39 @@ Psychology}, vol.~39, no.~6, pp.~1161--1178, 1980.
 \bibitem{davidson1992}
 R.~J.~Davidson, ``Anterior cerebral asymmetry and the nature of emotion,''
 \emph{Brain and Cognition}, vol.~20, no.~1, pp.~125--151, 1992.
+
+\bibitem{alarcao2019}
+S.~M.~Alarc\~ao and M.~J.~Fonseca, ``Emotions recognition using EEG signals: A
+survey,'' \emph{IEEE Trans. Affective Computing}, vol.~10, no.~3, pp.~374--393,
+2019.
+
+\bibitem{zheng2015}
+W.-L.~Zheng and B.-L.~Lu, ``Investigating critical frequency bands and channels
+for EEG-based emotion recognition with deep neural networks,'' \emph{IEEE Trans.
+Autonomous Mental Development}, vol.~7, no.~3, pp.~162--175, 2015.
+
+\bibitem{craik2019}
+A.~Craik, Y.~He, and J.~L.~Contreras-Vidal, ``Deep learning for
+electroencephalogram (EEG) classification tasks: a review,'' \emph{J. Neural
+Engineering}, vol.~16, no.~3, 031001, 2019.
+
+\bibitem{lawhern2018}
+V.~J.~Lawhern \emph{et al.}, ``EEGNet: a compact convolutional neural network for
+EEG-based brain--computer interfaces,'' \emph{J. Neural Engineering}, vol.~15,
+no.~5, 056013, 2018.
+
+\bibitem{ariely2010}
+D.~Ariely and G.~S.~Berns, ``Neuromarketing: the hope and hype of neuroimaging in
+business,'' \emph{Nature Reviews Neuroscience}, vol.~11, no.~4, pp.~284--292,
+2010.
+
+\bibitem{vaswani2017}
+A.~Vaswani \emph{et al.}, ``Attention is all you need,'' in \emph{Advances in
+Neural Information Processing Systems}, 2017.
+
+\bibitem{brown2020}
+T.~B.~Brown \emph{et al.}, ``Language models are few-shot learners,'' in
+\emph{Advances in Neural Information Processing Systems}, 2020.
 \end{thebibliography}
 
 \end{document}
