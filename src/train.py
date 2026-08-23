@@ -141,6 +141,56 @@ def _plot_history(history: dict, tag: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# TabICL path (non-gradient, scikit-learn style)
+# --------------------------------------------------------------------------- #
+def _train_tabicl(target, split_mode, n_levels, binary_mode, l2_normalize,
+                  seed, tag, verbose) -> dict:
+    """Train TabICL for one axis and write the same artifacts as the torch path.
+
+    Fits on a stratified cap of the training windows, predicts on ALL test
+    windows (batched), then reuses evaluate_predictions so the proba_<tag>.npz
+    and metrics are byte-compatible with what the bridge already reads.
+    """
+    import joblib
+
+    from .models.dataset import prepare_dataset
+    from .models.sklearn_models import fit_tabicl, predict_proba_batched
+    from .evaluate import evaluate_predictions
+
+    if n_levels != 2:
+        raise ValueError("TabICL path currently supports binary (--levels 2).")
+
+    print(banner(f"TRAIN  target={target}  split={split_mode}  arch=tabicl"))
+    data = prepare_dataset(
+        target=target, split_mode=split_mode, n_levels=n_levels,
+        binary_mode=binary_mode, l2_normalize=l2_normalize, with_meta=True,
+    )
+    # TabICL wants a flat (N, features) matrix, not (N, features, 1).
+    x_train = data.x_train.reshape(len(data.x_train), -1)
+    x_test = data.x_test.reshape(len(data.x_test), -1)
+
+    with timer(f"fit+predict tabicl {tag}"):
+        model = fit_tabicl(x_train, data.y_train_int, seed=seed, verbose=verbose)
+        proba = predict_proba_batched(model, x_test)
+
+    metrics = evaluate_predictions(proba, data, tag=tag)
+
+    # Persist the fitted model + scaler so it can score new EEG later.
+    joblib.dump({"model": model, "scaler": data.scaler,
+                 "l2_normalize": l2_normalize, "target": target,
+                 "split_mode": split_mode, "arch": "tabicl"},
+                Path(MODELS_PATH) / f"tabicl_{tag}.joblib")
+
+    (Path(REPORTS_PATH) / f"run_{tag}.json").write_text(
+        json.dumps({"target": target, "split_mode": split_mode, "arch": "tabicl",
+                    "n_levels": n_levels, "binary_mode": binary_mode,
+                    "metrics": metrics}, indent=2),
+        encoding="utf-8",
+    )
+    return metrics
+
+
+# --------------------------------------------------------------------------- #
 # Training
 # --------------------------------------------------------------------------- #
 def train(
@@ -171,6 +221,14 @@ def train(
     # Default tag is target_split (what the bridge reads). Benchmarking passes an
     # arch-suffixed tag so runs don't overwrite each other or the canonical files.
     tag = tag or f"{target.lower()}_{split_mode}"
+
+    # TabICL is a non-gradient, scikit-learn-style in-context model: it has no
+    # epochs, dropout, or torch training loop, so it takes a separate path that
+    # still writes the SAME proba_<tag>.npz the bridge consumes.
+    if arch == "tabicl":
+        return _train_tabicl(target, split_mode, n_levels, binary_mode,
+                             l2_normalize, seed, tag, verbose)
+
     device = default_device()
 
     print(banner(f"TRAIN  target={target}  split={split_mode}  "
@@ -351,9 +409,10 @@ def main() -> None:
                    dest="binary_mode",
                    help="binary split (levels=2 only): fixed threshold 5, or per-subject "
                         "median (~50/50, fixes majority-class collapse)")
-    p.add_argument("--arch", choices=["lstm", "mlp", "cnn"], default="lstm",
+    p.add_argument("--arch", choices=["lstm", "mlp", "cnn", "tabicl"], default="lstm",
                    help="model architecture. lstm = reference; mlp/cnn treat the 160 "
-                        "features as a vector, not a fake sequence (try for Valence).")
+                        "features as a vector; tabicl = in-context learner "
+                        "(benchmark's Valence winner, needs `pip install tabicl`).")
     p.add_argument("--epochs", type=int, default=EPOCHS)
     p.add_argument("--batch-size", type=int, default=BATCH_SIZE,
                    help="256 is the paper's value; 1024-2048 uses a GPU far better")

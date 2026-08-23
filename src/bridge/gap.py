@@ -160,30 +160,32 @@ def trial_level_accuracy(
     """Accuracy after aggregating each ad's windows into ONE prediction.
 
     Per-window prediction on DEAP is very noisy (~52-55%). But the product only
-    ever cares about the ad as a whole -- the Gap Report averages over every
-    window of a viewing. So the honest "product" accuracy is measured the same
-    way: for each (subject, trial), take the mean P(High) across its windows,
-    predict the majority level, and compare to that viewer's true level.
+    ever cares about the ad as a whole -- the Gap Report averages the per-window
+    probability vector over every window of a viewing (mean is linear, the same
+    trick as the gap itself). So the honest "product" accuracy is measured the
+    same way: mean the softmax vector across a (subject, trial)'s windows, take
+    the argmax of that mean vector, and compare to the viewer's true level.
     Averaging ~488 windows cancels most of the per-window noise, so this number
     is typically much higher than the per-window accuracy.
 
     Returns per-axis accuracy plus the count of (subject, trial) units.
     """
-    w = window_frame(split_mode, "ground_truth", reports_dir)
-
     def _acc(axis: str) -> float:
-        g = w.groupby(["subject_id", "trial_id"]).agg(
-            pred=(f"pred_level_{axis}", lambda s: int(round(s.mean()))),
-            true=(f"true_level_{axis}", "first"),
-        )
-        return float((g["pred"] == g["true"]).mean())
+        d = load_axis(axis, split_mode, reports_dir)
+        subj = d["meta"][:, 0].astype(int)
+        trial = d["meta"][:, 1].astype(int)
+        mean_proba = pd.DataFrame(d["proba"]).groupby([subj, trial]).mean()
+        true_level = pd.Series(d["y_true"]).groupby([subj, trial]).first()
+        pred = mean_proba.to_numpy().argmax(axis=1)
+        return float((pred == true_level.to_numpy()).mean())
 
-    n_units = w.groupby(["subject_id", "trial_id"]).ngroups
+    v = load_axis("Valence", split_mode, reports_dir)
+    n_units = len({(s, t) for s, t in zip(v["meta"][:, 0], v["meta"][:, 1])})
     return {
-        "Valence": round(_acc("V"), 4),
-        "Arousal": round(_acc("A"), 4),
+        "Valence": round(_acc("Valence"), 4),
+        "Arousal": round(_acc("Arousal"), 4),
         "n_trials": int(n_units),
-        "note": "prediction = per-(subject,trial) majority vote over windows",
+        "note": "prediction = argmax of the mean per-(subject,trial) softmax over windows",
     }
 
 

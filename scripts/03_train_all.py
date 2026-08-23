@@ -54,7 +54,7 @@ def main() -> None:
     p.add_argument("--binary-mode", choices=["fixed", "subject_median"], default="fixed",
                    dest="binary_mode",
                    help="binary split (levels=2): fixed threshold 5, or per-subject median (~50/50)")
-    p.add_argument("--arch", choices=["lstm", "mlp", "cnn"], default="lstm",
+    p.add_argument("--arch", choices=["lstm", "mlp", "cnn", "tabicl"], default="lstm",
                    help="architecture for BOTH axes; for a per-axis choice run `python -m src.train` twice")
     p.add_argument("--epochs", type=int, default=config.EPOCHS)
     p.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)

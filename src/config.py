@@ -169,6 +169,17 @@ BATCH_SIZE = 256             # repo value
 LEARNING_RATE = 1e-3         # Keras Adam default, matches repo's optimizer="adam"
 
 # --------------------------------------------------------------------------- #
+# TabICL (in-context tabular learner) -- the benchmark's cross-split winner for
+# Valence. It is an in-context model, so its attention tensors grow with the
+# support set: the training set MUST be capped. We fit on a stratified subsample
+# of at most TABICL_MAX_TRAIN_SAMPLES, then predict on ALL test windows in
+# batches (unlike the benchmark, which also caps the test set -- we need every
+# window scored so the Gap Report can aggregate every ad).
+TABICL_USE_CUDA = True
+TABICL_MAX_TRAIN_SAMPLES = 10_000
+TABICL_PREDICT_BATCH = 2_000
+
+# --------------------------------------------------------------------------- #
 # LLM advisor (Stage 6) -- local Ollama
 # --------------------------------------------------------------------------- #
 # The advisor takes the name/host as config, not a hardcoded dependency. Start

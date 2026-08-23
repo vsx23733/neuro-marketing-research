@@ -68,7 +68,7 @@ def main() -> None:
     # windows into one prediction (much less noisy than per-window).
     if a.target == "ground-truth":
         tla = trial_level_accuracy(a.split)
-        print(f"  TRIAL-LEVEL ACCURACY ({tla['n_trials']} viewings, majority vote over windows)")
+        print(f"  TRIAL-LEVEL ACCURACY ({tla['n_trials']} viewings, mean softmax over windows)")
         print(f"    Valence {tla['Valence']:.4f}   Arousal {tla['Arousal']:.4f}")
         print("    (compare to your per-window val accuracy -- aggregation removes noise)\n")
 
