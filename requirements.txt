@@ -59,6 +59,13 @@ xlrd>=2.0,<3
 # Install only if you use --arch tabicl:   pip install tabicl
 # tabicl>=0.1
 
+# --- live demo (demo/server.py) ---------------------------------------------
+# Serves the pipeline's saved outputs + a live-streamed Ollama call. Needs a
+# local Ollama server running separately (https://ollama.com) for the LLM
+# advisor stage: `ollama serve` + `ollama pull llama3.1`.
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+
 # ---------------------------------------------------------------------------
 # FROZEN SET -- if you want a locked environment for the write-up. The
 # numpy/scipy/scikit-learn versions were exercised directly against this

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>AI-CLINIC &middot; Live Gap Report Demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-left"><span class="dot"></span>AI-CLINIC &middot; LIVE DEMO</div>
+  <div class="topbar-right">
+    <span id="ollama-status" class="status-pill status-unknown">
+      <span class="status-dot"></span><span id="ollama-status-text">checking ollama&hellip;</span>
+    </span>
+  </div>
+</header>
+
+<main>
+  <h1 class="title">Watch the pipeline <em>think</em></h1>
+  <p class="subtitle">Held-out <code>trial</code> split &middot; Gap Report loaded instantly from the trained
+    models &middot; the LLM advisor stage below is a real, live call to a local Ollama model.</p>
+
+  <section class="ad-picker" id="ad-picker" aria-label="choose an ad">
+    <div class="ad-picker-label">held-out ads</div>
+    <div class="ad-pills" id="ad-pills"></div>
+  </section>
+
+  <section class="flow" aria-label="pipeline stages">
+    <div class="flow-track" id="flow-track"></div>
+  </section>
+
+  <section class="frame-wrap">
+    <div class="frame" id="frame">
+      <div class="frame-header">
+        <span id="frame-title">SELECT AN AD</span>
+        <span id="frame-sub" class="frame-sub"></span>
+      </div>
+      <div class="frame-body" id="frame-body">
+        <p class="hint">Pick an ad above, then press&nbsp;Play.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="controls">
+    <div class="transport">
+      <button id="btn-prev" class="btn" title="previous stage" disabled>&#9664;</button>
+      <button id="btn-play" class="btn btn-accent" title="run the pipeline">&#9654;&nbsp;PLAY</button>
+      <button id="btn-next" class="btn" title="next stage" disabled>&#9654;</button>
+      <button id="btn-reset" class="btn" title="reset">&#8635;</button>
+    </div>
+    <div class="speed" id="speed-group">
+      <button class="speed-btn" data-speed="0.5">0.5&times;</button>
+      <button class="speed-btn active" data-speed="1">1&times;</button>
+      <button class="speed-btn" data-speed="2">2&times;</button>
+      <button class="speed-btn" data-speed="4">4&times;</button>
+    </div>
+    <div class="step-counter" id="step-counter">&mdash; / 6</div>
+  </section>
+
+  <section class="stats" id="stats">
+    <div class="stat-tile">
+      <div class="stat-label">gap &middot; valence</div>
+      <div class="stat-value" id="stat-gap-v">&mdash;</div>
+      <div class="stat-sub" id="stat-gap-v-sub">&nbsp;</div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-label">gap &middot; arousal</div>
+      <div class="stat-value" id="stat-gap-a">&mdash;</div>
+      <div class="stat-sub" id="stat-gap-a-sub">&nbsp;</div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-label">fact corrections</div>
+      <div class="stat-value" id="stat-corrections">&mdash;</div>
+      <div class="stat-sub" id="stat-corrections-sub">this ad</div>
+    </div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

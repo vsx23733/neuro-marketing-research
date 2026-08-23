@@ -13,7 +13,7 @@ import socket
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
 from ..config import OLLAMA_HOST, OLLAMA_MODEL, OLLAMA_TEMPERATURE
 
@@ -86,3 +86,47 @@ class OllamaClient:
         if not content:
             raise OllamaError(f"Empty response from Ollama. Full payload: {resp!r}")
         return content
+
+    def chat_stream(self, system: str, user: str, model: Optional[str] = None) -> Iterator[str]:
+        """Same call as ``chat``, but yields content deltas as they arrive.
+
+        For a live demo: lets the caller show the model "typing" instead of
+        blocking until the full (often JSON-formatted) response is ready.
+        """
+        payload = {
+            "model": model or self.cfg.model,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+            "stream": True,
+            "keep_alive": self.cfg.keep_alive,
+            "options": {"temperature": self.cfg.temperature, "num_predict": self.cfg.num_predict},
+        }
+        if self.cfg.format_json:
+            payload["format"] = "json"
+        url = self.cfg.host.rstrip("/") + "/api/chat"
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.cfg.timeout_s) as r:
+                for raw_line in r:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    chunk = json.loads(line.decode("utf-8"))
+                    if chunk.get("error"):
+                        raise OllamaError(str(chunk["error"]))
+                    content = (chunk.get("message") or {}).get("content", "")
+                    if content:
+                        yield content
+                    if chunk.get("done"):
+                        break
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace") if e.fp else ""
+            raise OllamaError(f"Ollama HTTP {e.code} on /api/chat: {body[:300]}") from e
+        except urllib.error.URLError as e:
+            raise ConnectionError(
+                f"Cannot reach Ollama at {self.cfg.host} ({e.reason}). "
+                "Is the server running? Try:  ollama serve") from e
+        except (socket.timeout, TimeoutError) as e:
+            raise ConnectionError(f"Ollama timed out after {self.cfg.timeout_s}s") from e
