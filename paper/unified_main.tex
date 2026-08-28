@@ -146,7 +146,8 @@ model's factual output correct on all ten test advertisements despite frequent
 mis-statements.
 (iv)~An end-to-end neuromarketing pipeline in which a benchmarked model feeds an
 LLM diagnosis, plus documented corrections to a referenced baseline (an axis
-label swap and test-set scaler leakage) and a public implementation.
+label swap and test-set scaler leakage) and a public
+implementation~\cite{repo_aiclinic,repo_benchmark,repo_study}.
 
 %=======================================================================
 \section{Background and Preliminaries}
@@ -856,7 +857,9 @@ deterministic and numerically verified against the reference. The numeric core i
 unit-tested (band power vs pyeeg, parameter counts, discretisation, the gap
 formula). Model checkpoints embed their fitted scaler, so inference is
 self-contained, and the generated data is regenerable from the raw files. DEAP is
-licensed and not redistributed.
+licensed and not redistributed. The full source is public: the Gap-Report and
+LLM pipeline~\cite{repo_aiclinic}, the model benchmark~\cite{repo_benchmark}, and
+the broader affective-computing study~\cite{repo_study}.
 
 %=======================================================================
 \section{Future Work}
@@ -968,6 +971,15 @@ pp.~284--292, 2010.
 \emph{NeurIPS}, 2017.
 \bibitem{brown2020} T.~B.~Brown \emph{et al.}, ``Language models are few-shot
 learners,'' in \emph{NeurIPS}, 2020.
+\bibitem{repo_aiclinic} A.~Onobiono, ``AI-CLINIC: EEG gap-report and LLM
+neuromarketing pipeline,'' 2026. [Online]. Available:
+\url{https://github.com/vsx23733/AI-CLINIC}
+\bibitem{repo_benchmark} F.~Hounkpatin, ``EEG-Benchmark-on-DEAP-dataset,''
+2026. [Online]. Available:
+\url{https://github.com/Kingflow-23/EEG-Benchmark-on-DEAP-dataset}
+\bibitem{repo_study} F.~Hounkpatin, ``Exploring Brain Signals and
+Affective Computing for Neuromarketing,'' 2026. [Online]. Available:
+\url{https://github.com/Kingflow-23/Exploring-Brain-Signals-and-Affective-Computing-for-Neuromarketing}
 \end{thebibliography}
 
 \end{document}
